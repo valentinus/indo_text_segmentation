@@ -166,7 +166,11 @@ def list_files_walk(start_path='.'):
 
 
 def default_doc_path(lang: str) -> str:
-    # The original Indonesian corpus lives in text/; other languages in data/wiki/<lang>/text.
+    """Usable-only corpus (data/wiki/<lang>/usable, made by scripts/export_usable.py) if
+    present, else the full wikiextractor output (text/ for id, data/wiki/<lang>/text)."""
+    usable = os.path.join('data', 'wiki', lang, 'usable')
+    if os.path.isdir(usable):
+        return usable
     if lang == 'id' and os.path.isdir('text'):
         return 'text'
     return os.path.join('data', 'wiki', lang, 'text')

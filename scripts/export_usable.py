@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
-from main import default_doc_path, list_files_walk, load_docs  # noqa: E402
+from main import list_files_walk, load_docs  # noqa: E402
 from utils import parse_headings_and_content  # noqa: E402
 
 _DOC = re.compile(r'<doc [^>]*>.*?</doc>\n?', re.S)
@@ -41,13 +41,13 @@ def usable_blocks(path: str, lang: str):
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--lang', required=True)
-    p.add_argument('--src', default=None, help='default: the corpus main.py uses for --lang')
+    p.add_argument('--src', default=None, help='full extract (default: text/ for id, else data/wiki/<lang>/text)')
     p.add_argument('--dst', default=None, help='default: data/wiki/<lang>/usable')
     p.add_argument('--per-file', type=int, default=500, help='articles per output file')
     p.add_argument('--verify', action='store_true', help='check both settings parse identically')
     args = p.parse_args()
 
-    src = args.src or default_doc_path(args.lang)
+    src = args.src or ('text' if args.lang == 'id' else os.path.join('data', 'wiki', args.lang, 'text'))
     dst = args.dst or os.path.join('data', 'wiki', args.lang, 'usable')
     files = sorted(list_files_walk(src))
     with Pool(cpu_count()) as pool:

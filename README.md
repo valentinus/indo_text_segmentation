@@ -13,26 +13,34 @@ Supported Wikipedias (`languages.py`): `id` Indonesian, `jv` Javanese, `su` Sund
 pip install -r requirements.txt
 ```
 
-## 1. Prepare a corpus
+## 1. Corpora
 
-The Indonesian corpus is in `text/`. Other languages go to `data/wiki/<lang>/text/`.
+The repository contains only the **usable** articles of each corpus, in wikiextractor
+format: `data/wiki/<lang>/usable/` for `id`, `jv`, `su`, `mad`, `ban` and `min`. These are
+the articles that yield a segmentation document (at least three headings, three boundaries
+and 11 sentences with the heading echo kept). Every document used with the heading echo
+removed is a subset of them, so all results can be reproduced from these folders.
+`main.py` reads them by default.
+
+To rebuild a corpus or add a language, extract the full dump locally (the full extracts
+and dumps are git-ignored) and export the usable articles:
 
 ```bash
-# from a dump you already have
-python scripts/prepare_wiki.py --lang jv --dump /path/to/jvwiki-latest-pages-articles.xml.bz2
-
-# or download from dumps.wikimedia.org and extract
-python scripts/prepare_wiki.py --lang su min ban
-python scripts/prepare_wiki.py --lang all
+python scripts/prepare_wiki.py --lang bjn          # download + extract to data/wiki/bjn/text
+python scripts/export_usable.py --lang bjn --verify # keep usable articles -> data/wiki/bjn/usable
 ```
 
-This runs `wikiextractor --html` through a patched copy of the installed package, with two fixes:
+`--verify` checks that the usable folder parses to exactly the same documents as the full
+extract, in both heading-echo settings. `prepare_wiki.py --dump <file>` uses a dump you
+already have.
+
+`prepare_wiki.py` runs `wikiextractor --html` through a patched copy of the installed package,
+with two fixes:
 
 * wikiextractor <= 3.1.0 crashes with `IndexError` on some nested lists.
 * wikiextractor 3.1.0 makes `--html` imply `--links`. The patch turns that off so the
-  output has the same format as `text/`.
-
-Raw `.bz2` dumps are git-ignored. The extracted `text/` folders can be committed.
+  output has the same format as the Indonesian corpus. (The parser also strips any
+  leftover link markup and, for regional languages, HTML entities.)
 
 ## 2. Inspect the corpus
 
@@ -56,7 +64,7 @@ Useful options:
 
 | option | meaning |
 |---|---|
-| `--lang` | wiki code; corpus defaults to `text/` (id) or `data/wiki/<lang>/text` |
+| `--lang` | wiki code; corpus defaults to `data/wiki/<lang>/usable` (falls back to the full extract) |
 | `--bert-model` / `--embed-model` | encoders for `bert` / `bertopic` (default IndoBERT / Qwen3-Embedding) |
 | `--strip-heading-echo` | drop the heading sentence wikiextractor repeats at each section start (see below) |
 | `--min-headings`, `--min-boundaries`, `--min-sentences` | document filters (defaults = original setup: 3 / 3 / 11) |

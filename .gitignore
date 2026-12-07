@@ -220,7 +220,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-# Raw Wikipedia dumps (too large for GitHub); extracted text/ is committed
+# Raw dumps and full extracts stay local; only data/wiki/<lang>/usable is committed
+# (python scripts/prepare_wiki.py ... then python scripts/export_usable.py --lang <lang>)
+/text/
+/data/wiki/*/text/
 /data/wiki/**/*.bz2
 /data/wiki/**/*.part
 /data/wiki/**/.wikiextractor_patched/
