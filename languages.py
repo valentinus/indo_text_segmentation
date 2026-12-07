@@ -50,6 +50,9 @@ _COMMON_SKIP = _ID_SKIP | {
     'Tumbu luar', 'Tutumbu luar', 'Dicutat tina', 'Réferénsi', 'Baca ogé', 'Baca oge',
     # Minangkabau
     'Rujuakan', 'Pautan lua', 'Pranala lua', 'Caliak pulo', 'Caliak juo', 'Bacaan lanjuik',
+    # Minangkabau, Balinese, Madurese (from heading counts on their dumps)
+    'Rujuak-an', 'Pranala liyané', 'Cingak malih', 'Cingak masih', 'Cingak taler', 'Cutetan',
+    'Sombher', 'Sombher-sombher', 'Pranala lowar',
     # Banjar / Betawi / others
     'Tautan luar', 'Lihat jua', 'Liat juga', 'Tilik jua',
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 
 from bs4 import BeautifulSoup
@@ -49,8 +50,14 @@ class SegmentResult:
 _LINK_TAG = re.compile(r'</?a\b[^>]*>')
 
 
-def strip_link_markup(text: str) -> str:
-    return _LINK_TAG.sub('', text) if '<a' in text or '</a' in text else text
+def strip_link_markup(text: str, unescape: bool = False) -> str:
+    if '<a' in text or '</a' in text:
+        text = _LINK_TAG.sub('', text)
+    # Double-escaped regional dumps leave entities such as '&nbsp;' in the text.
+    # Not applied to Indonesian, to keep the conference corpus byte-identical.
+    if unescape and '&' in text:
+        text = html.unescape(text).replace('\xa0', ' ')
+    return text
 
 
 def spacy_sent_tokenize(text: List[str]):
@@ -128,7 +135,7 @@ def parse_headings_and_content(
                 if text:
                     content_lines.append(text)
 
-            content = strip_link_markup("\n\n".join(content_lines)).strip()
+            content = strip_link_markup("\n\n".join(content_lines), unescape=lang != 'id').strip()
             if strip_heading_echo:
                 lines = content.split('\n')
                 while lines and lines[0].strip() in echoes:
