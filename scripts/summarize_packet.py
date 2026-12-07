@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Summarize the segments of a human-evaluation set (Sets A-D).
+
+Reads the articles.json written by `scripts/human_eval.py prepare` (fixed articles and
+segments), summarizes every segment of every set, and writes summaries.json:
+
+    {"jv-001": {"A": "...", "B": "...", "C": "...", "D": "..."}, ...}
+
+For B-D the per-segment summaries are joined in order with a space. Run this on a
+machine with a GPU, then give summaries.json to scripts/build_study.py.
+
+Backends
+--------
+  hf-seq2seq  a summarization model, e.g. csebuetnlp/mT5_multilingual_XLSum
+              (no Javanese in XL-Sum: output may drift to Indonesian)
+  hf-chat     a local instruction-tuned LLM prompted to summarize in the article's
+              language, e.g. GoToCompany/gemma2-9b-cpt-sahabatai-v1-instruct (add --4bit)
+  claude      Claude through the Anthropic API (needs ANTHROPIC_API_KEY)
+  lead        first sentence of each segment; no model, for testing the pipeline only
+
+Examples
+--------
+python scripts/summarize_packet.py --articles jv/articles.json --lang jv --backend hf-seq2seq \
+    --model csebuetnlp/mT5_multilingual_XLSum --out jv/summaries.json
+python scripts/summarize_packet.py --articles jv/articles.json --lang jv --backend hf-chat \
+    --model GoToCompany/gemma2-9b-cpt-sahabatai-v1-instruct --4bit --out jv/summaries.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
+from tqdm import tqdm
+
+LANG_NAMES = {'jv': ('Javanese', 'basa Jawa'), 'su': ('Sundanese', 'basa Sunda'),
+              'mad': ('Madurese', 'bhâsa Madhurâ'), 'ban': ('Balinese', 'basa Bali'),
+              'min': ('Minangkabau', 'baso Minang'), 'id': ('Indonesian', 'bahasa Indonesia')}
+
+
+def prompt(text: str, lang: str) -> str:
+    en, native = LANG_NAMES.get(lang, (lang, lang))
+    return (f"Summarize the following {en} text in {en} ({native}), in one or two sentences. "
+            f"Keep the main facts. Reply with the summary only, in {en}.\n\n{text}")
+
+
+class Summarizer:
+    def __init__(self, backend: str, model: str, lang: str, four_bit: bool = False, max_new_tokens: int = 96):
+        self.backend, self.model, self.lang = backend, model, lang
+        self.four_bit, self.max_new_tokens = four_bit, max_new_tokens
+        self._pipe = self._tok = self._mdl = self._client = None
+
+    def __call__(self, text: str) -> str:
+        text = text.strip()
+        if not text:
+            return ''
+        if self.backend == 'lead':
+            return re.split(r'(?<=[.!?])\s+', text)[0]
+        if self.backend == 'hf-seq2seq':
+            if self._pipe is None:
+                from transformers import pipeline
+                self._pipe = pipeline('summarization', model=self.model, device_map='auto')
+            out = self._pipe(text, truncation=True, max_length=self.max_new_tokens, no_repeat_ngram_size=2,
+                             num_beams=4)
+            return out[0]['summary_text'].strip()
+        if self.backend == 'hf-chat':
+            import torch
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+            if self._mdl is None:
+                self._tok = AutoTokenizer.from_pretrained(self.model)
+                kw = dict(device_map='auto')
+                if self.four_bit:
+                    from transformers import BitsAndBytesConfig
+                    kw['quantization_config'] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type='nf4',
+                                                                   bnb_4bit_compute_dtype=torch.bfloat16)
+                else:
+                    kw['torch_dtype'] = torch.bfloat16
+                self._mdl = AutoModelForCausalLM.from_pretrained(self.model, **kw).eval()
+            msgs = [{'role': 'user', 'content': prompt(text, self.lang)}]
+            try:
+                ids = self._tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt',
+                                                    enable_thinking=False)
+            except Exception:
+                ids = self._tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt')
+            ids = (ids['input_ids'] if hasattr(ids, 'keys') else ids).to(self._mdl.device)
+            with torch.no_grad():
+                out = self._mdl.generate(ids, attention_mask=torch.ones_like(ids), do_sample=False,
+                                         max_new_tokens=self.max_new_tokens,
+                                         pad_token_id=self._tok.pad_token_id or self._tok.eos_token_id)
+            ans = self._tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True)
+            return re.sub(r'<think>.*?</think>', '', ans, flags=re.S).strip()
+        if self.backend == 'claude':
+            import anthropic
+            if self._client is None:
+                self._client = anthropic.Anthropic(max_retries=6)
+            resp = self._client.messages.create(
+                model=self.model, max_tokens=16000, output_config={'effort': 'low'},
+                messages=[{'role': 'user', 'content': prompt(text, self.lang)}])
+            if resp.stop_reason == 'refusal':
+                return '[no summary]'
+            return next((b.text for b in resp.content if b.type == 'text'), '').strip()
+        raise ValueError(self.backend)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--articles', required=True, help='articles.json from human_eval.py prepare')
+    p.add_argument('--lang', required=True)
+    p.add_argument('--backend', required=True, choices=['hf-seq2seq', 'hf-chat', 'claude', 'lead'])
+    p.add_argument('--model', default='csebuetnlp/mT5_multilingual_XLSum')
+    p.add_argument('--4bit', dest='four_bit', action='store_true', help='hf-chat: load in 4-bit')
+    p.add_argument('--max-new-tokens', type=int, default=96)
+    p.add_argument('--out', required=True)
+    args = p.parse_args()
+
+    articles = json.load(open(args.articles, encoding='utf-8'))
+    summarize = Summarizer(args.backend, args.model, args.lang, args.four_bit, args.max_new_tokens)
+    done = json.load(open(args.out, encoding='utf-8')) if os.path.exists(args.out) else {}
+    total = sum(len(segs) for a in articles for segs in a['segments'].values())
+    t0, bar = time.time(), tqdm(total=total, desc='segments')
+    for a in articles:
+        if a['article_id'] in done and all(done[a['article_id']].get(s) for s in 'ABCD'):
+            bar.update(sum(len(v) for v in a['segments'].values()))
+            continue
+        out = {}
+        for s in 'ABCD':
+            parts = []
+            for seg in a['segments'][s]:
+                parts.append(summarize(seg))
+                bar.update(1)
+            out[s] = ' '.join(x for x in parts if x)
+        done[a['article_id']] = out
+        with open(args.out, 'w', encoding='utf-8') as f:  # save after every article (resumable)
+            json.dump(done, f, ensure_ascii=False, indent=1)
+    bar.close()
+    meta = {'backend': args.backend, 'model': args.model if args.backend != 'lead' else None,
+            'lang': args.lang, 'articles': len(done), 'segments': total, 'seconds': round(time.time() - t0)}
+    with open(os.path.splitext(args.out)[0] + '.meta.json', 'w') as f:
+        json.dump(meta, f, indent=1)
+    print(f'Wrote {args.out}: {len(done)} articles, {total} segments summarized ({meta})')
+
+
+if __name__ == '__main__':
+    main()
