@@ -74,6 +74,7 @@ def parse_headings_and_content(
     min_boundaries: int = 3,
     min_sentences: int = 11,
     strip_heading_echo: bool = False,
+    html: Optional[str] = None,
 ):
     """Parse a wikiextractor (--html) file into SegmentDocs.
 
@@ -88,8 +89,9 @@ def parse_headings_and_content(
                         ("Sajarah.") at the start of its section; drop it so
                         the heading text does not leak into the input.
     """
-    with open(file_path, 'r', encoding='utf-8') as f:
-        html = f.read()
+    if html is None:  # `html` lets callers parse text that is not in a file
+        with open(file_path, 'r', encoding='utf-8') as f:
+            html = f.read()
 
     language = get_language(lang)
     if skip_headings is None:
