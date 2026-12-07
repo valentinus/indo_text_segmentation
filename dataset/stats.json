@@ -1,0 +1,98 @@
+{
+ "mad.clean": {
+  "documents": 340,
+  "sentences": 14834,
+  "segments": 1911,
+  "avg_sentences": 43.6,
+  "avg_segments": 5.6,
+  "mb": 0.7
+ },
+ "mad.with_echo": {
+  "documents": 444,
+  "sentences": 19057,
+  "segments": 2463,
+  "avg_sentences": 42.9,
+  "avg_segments": 5.5,
+  "mb": 0.8
+ },
+ "ban.clean": {
+  "documents": 221,
+  "sentences": 8794,
+  "segments": 1418,
+  "avg_sentences": 39.8,
+  "avg_segments": 6.4,
+  "mb": 0.4
+ },
+ "ban.with_echo": {
+  "documents": 585,
+  "sentences": 17222,
+  "segments": 3748,
+  "avg_sentences": 29.4,
+  "avg_segments": 6.4,
+  "mb": 0.6
+ },
+ "min.clean": {
+  "documents": 1196,
+  "sentences": 66414,
+  "segments": 7334,
+  "avg_sentences": 55.5,
+  "avg_segments": 6.1,
+  "mb": 3.0
+ },
+ "min.with_echo": {
+  "documents": 1401,
+  "sentences": 81961,
+  "segments": 9924,
+  "avg_sentences": 58.5,
+  "avg_segments": 7.1,
+  "mb": 3.4
+ },
+ "jv.clean": {
+  "documents": 1865,
+  "sentences": 85479,
+  "segments": 10889,
+  "avg_sentences": 45.8,
+  "avg_segments": 5.8,
+  "mb": 3.8
+ },
+ "jv.with_echo": {
+  "documents": 2361,
+  "sentences": 107955,
+  "segments": 14066,
+  "avg_sentences": 45.7,
+  "avg_segments": 6.0,
+  "mb": 4.4
+ },
+ "su.clean": {
+  "documents": 1701,
+  "sentences": 100996,
+  "segments": 11809,
+  "avg_sentences": 59.4,
+  "avg_segments": 6.9,
+  "mb": 4.7
+ },
+ "su.with_echo": {
+  "documents": 2065,
+  "sentences": 121529,
+  "segments": 14476,
+  "avg_sentences": 58.9,
+  "avg_segments": 7.0,
+  "mb": 5.2
+ },
+ "id.clean": {
+  "documents": 49177,
+  "sentences": 3130816,
+  "segments": 341352,
+  "avg_sentences": 63.7,
+  "avg_segments": 6.9,
+  "mb": 150.3
+ },
+ "id.with_echo": {
+  "documents": 60798,
+  "sentences": 3799299,
+  "segments": 432417,
+  "avg_sentences": 62.5,
+  "avg_segments": 7.1,
+  "mb": 165.8
+ }
+}
