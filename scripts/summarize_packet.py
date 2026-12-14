@@ -18,6 +18,10 @@ Backends
   claude      Claude through the Anthropic API (needs ANTHROPIC_API_KEY)
   lead        first sentence of each segment; no model, for testing the pipeline only
 
+Length budget: with --budget-words N every set gets about N words in total (Set A one summary of
+about N words; Sets B-D about N / number-of-segments words per segment), so that the sets are
+compared at equal length.
+
 Examples
 --------
 python scripts/summarize_packet.py --articles jv/articles.json --lang jv --backend hf-seq2seq \
@@ -41,23 +45,31 @@ LANG_NAMES = {'jv': ('Javanese', 'basa Jawa'), 'su': ('Sundanese', 'basa Sunda')
               'min': ('Minangkabau', 'baso Minang'), 'id': ('Indonesian', 'bahasa Indonesia')}
 
 
-def prompt(text: str, lang: str) -> str:
+def prompt(text: str, lang: str, words: int = None) -> str:
     en, native = LANG_NAMES.get(lang, (lang, lang))
-    return (f"Summarize the following {en} text in {en} ({native}), in one or two sentences. "
+    size = f"in about {words} words" if words else "in one or two sentences"
+    return (f"Summarize the following {en} text in {en} ({native}), {size}. "
             f"Keep the main facts. Reply with the summary only, in {en}.\n\n{text}")
 
 
 class Summarizer:
-    def __init__(self, backend: str, model: str, lang: str, four_bit: bool = False, max_new_tokens: int = 96):
+    def __init__(self, backend: str, model: str, lang: str, four_bit: bool = False, max_new_tokens: int = 96,
+                 tokens_per_word: float = 2.1):
         self.backend, self.model, self.lang = backend, model, lang
         self.four_bit, self.max_new_tokens = four_bit, max_new_tokens
+        self.tokens_per_word = tokens_per_word
         self._pipe = self._tok = self._mdl = self._client = None
 
-    def __call__(self, text: str) -> str:
+    def __call__(self, text: str, words: int = None) -> str:
+        """Summarize `text`; with `words`, aim for about that many words (length budget)."""
         text = text.strip()
         if not text:
             return ''
+        max_new = round(words * self.tokens_per_word) + 4 if words else self.max_new_tokens
+        min_new = max(2, round(0.7 * words * self.tokens_per_word)) if words else None
         if self.backend == 'lead':
+            if words:
+                return ' '.join(text.split()[:words])
             return re.split(r'(?<=[.!?])\s+', text)[0]
         if self.backend == 'hf-seq2seq':
             # Direct generate() call: transformers 5 removed the 'summarization' pipeline.
@@ -70,8 +82,8 @@ class Summarizer:
                     self._mdl = self._mdl.to('cuda')
             enc = self._tok(text, truncation=True, max_length=512, return_tensors='pt').to(self._mdl.device)
             with torch.no_grad():
-                out = self._mdl.generate(**enc, max_new_tokens=self.max_new_tokens, max_length=None, num_beams=4,
-                                         no_repeat_ngram_size=2, early_stopping=True)
+                out = self._mdl.generate(**enc, max_new_tokens=max_new, min_new_tokens=min_new, max_length=None,
+                                         num_beams=4, no_repeat_ngram_size=3, early_stopping=True)
             return self._tok.decode(out[0], skip_special_tokens=True).strip()
         if self.backend == 'hf-chat':
             import torch
@@ -86,7 +98,7 @@ class Summarizer:
                 else:
                     kw['torch_dtype'] = torch.bfloat16
                 self._mdl = AutoModelForCausalLM.from_pretrained(self.model, **kw).eval()
-            msgs = [{'role': 'user', 'content': prompt(text, self.lang)}]
+            msgs = [{'role': 'user', 'content': prompt(text, self.lang, words)}]
             try:
                 ids = self._tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt',
                                                     enable_thinking=False)
@@ -95,7 +107,7 @@ class Summarizer:
             ids = (ids['input_ids'] if hasattr(ids, 'keys') else ids).to(self._mdl.device)
             with torch.no_grad():
                 out = self._mdl.generate(ids, attention_mask=torch.ones_like(ids), do_sample=False,
-                                         max_new_tokens=self.max_new_tokens,
+                                         max_new_tokens=max(max_new, 2 * max_new) if words else max_new,
                                          pad_token_id=self._tok.pad_token_id or self._tok.eos_token_id)
             ans = self._tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True)
             return re.sub(r'<think>.*?</think>', '', ans, flags=re.S).strip()
@@ -105,7 +117,7 @@ class Summarizer:
                 self._client = anthropic.Anthropic(max_retries=6)
             resp = self._client.messages.create(
                 model=self.model, max_tokens=16000, output_config={'effort': 'low'},
-                messages=[{'role': 'user', 'content': prompt(text, self.lang)}])
+                messages=[{'role': 'user', 'content': prompt(text, self.lang, words)}])
             if resp.stop_reason == 'refusal':
                 return '[no summary]'
             return next((b.text for b in resp.content if b.type == 'text'), '').strip()
@@ -120,11 +132,17 @@ def main() -> None:
     p.add_argument('--model', default='csebuetnlp/mT5_multilingual_XLSum')
     p.add_argument('--4bit', dest='four_bit', action='store_true', help='hf-chat: load in 4-bit')
     p.add_argument('--max-new-tokens', type=int, default=96)
+    p.add_argument('--budget-words', type=int, default=None,
+                   help='Length-matched design: every set gets about this many words in total '
+                        '(A: one summary of this length; B-D: the budget split evenly over their segments)')
+    p.add_argument('--tokens-per-word', type=float, default=2.1,
+                   help='Tokens per word of the summarizer, to turn the budget into token limits')
     p.add_argument('--out', required=True)
     args = p.parse_args()
 
     articles = json.load(open(args.articles, encoding='utf-8'))
-    summarize = Summarizer(args.backend, args.model, args.lang, args.four_bit, args.max_new_tokens)
+    summarize = Summarizer(args.backend, args.model, args.lang, args.four_bit, args.max_new_tokens,
+                           args.tokens_per_word)
     done = json.load(open(args.out, encoding='utf-8')) if os.path.exists(args.out) else {}
     total = sum(len(segs) for a in articles for segs in a['segments'].values())
     t0, bar = time.time(), tqdm(total=total, desc='segments')
@@ -135,8 +153,10 @@ def main() -> None:
         out = {}
         for s in 'ABCD':
             parts = []
-            for seg in a['segments'][s]:
-                parts.append(summarize(seg))
+            segs = a['segments'][s]
+            per = max(4, round(args.budget_words / len(segs))) if args.budget_words else None
+            for seg in segs:
+                parts.append(summarize(seg, per))
                 bar.update(1)
             out[s] = ' '.join(x for x in parts if x)
         done[a['article_id']] = out
@@ -144,6 +164,7 @@ def main() -> None:
             json.dump(done, f, ensure_ascii=False, indent=1)
     bar.close()
     meta = {'backend': args.backend, 'model': args.model if args.backend != 'lead' else None,
+            'budget_words': args.budget_words,
             'lang': args.lang, 'articles': len(done), 'segments': total, 'seconds': round(time.time() - t0)}
     with open(os.path.splitext(args.out)[0] + '.meta.json', 'w') as f:
         json.dump(meta, f, indent=1)
