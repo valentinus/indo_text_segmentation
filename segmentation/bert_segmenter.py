@@ -8,7 +8,11 @@ from sklearn.metrics.pairwise import cosine_similarity
 import torch
 from transformers import AutoTokenizer, AutoModel
 class BertSegmenter:
-    def __init__(self, model_name: str = 'LazarusNLP/congen-indobert-base', device: Optional[str] = None):
+    def __init__(self, model_name: str = 'LazarusNLP/congen-indobert-base', device: Optional[str] = None,
+                 pooling: str = 'mean', prefix: str = ''):
+        # pooling: 'mean' (Congen, NusaBERT, LaBSE-style mean, e5) or 'cls' (bge-m3);
+        # prefix: text prepended to each sentence (e5 expects 'query: ').
+        self.pooling, self.prefix = pooling, prefix
         self.device = device or ('cuda' if torch.cuda.is_available() else 'cpu')
         self.tok = AutoTokenizer.from_pretrained(model_name)
         self.model = AutoModel.from_pretrained(model_name).to(self.device)
@@ -18,15 +22,15 @@ class BertSegmenter:
     def encode(self, sentences: List[str], batch_size: int = 256) -> np.ndarray:
         reps = []
         for i in range(0, len(sentences), batch_size):
-            batch = sentences[i:i+batch_size]
+            batch = [self.prefix + s for s in sentences[i:i+batch_size]]
             enc = self.tok(batch, padding=True, truncation=True, max_length=256, return_tensors='pt').to(self.device)
             out = self.model(**enc)
             last_hidden = out.last_hidden_state
             mask = enc['attention_mask'].unsqueeze(-1)
             summed = (last_hidden * mask).sum(dim=1)
             counts = mask.sum(dim=1).clamp(min=1)
-            mean_pooled = summed / counts
-            reps.append(mean_pooled.cpu().numpy())
+            pooled = last_hidden[:, 0] if self.pooling == 'cls' else summed / counts
+            reps.append(pooled.cpu().numpy())
         return np.vstack(reps)
 
     def segment(self, sentences: List[str], k_segments: Optional[int] = None, window: int = 3) -> List[int]:

@@ -203,6 +203,9 @@ def main():
     parser.add_argument('--gamma', type=float, default=0.0, help='intra-window concentration exponent')
     parser.add_argument('--bert-model', type=str, default=DEFAULT_BERT_MODEL,
                         help='HF encoder for the "bert" method, e.g. LazarusNLP/NusaBERT-base, sentence-transformers/LaBSE')
+    parser.add_argument('--bert-pooling', default='mean', choices=['mean', 'cls'],
+                        help="sentence pooling for --bert-model ('cls' for BAAI/bge-m3)")
+    parser.add_argument('--bert-prefix', default='', help="prefix added to each sentence (e.g. 'query: ' for multilingual-e5)")
     parser.add_argument('--embed-model', type=str, default=DEFAULT_EMBED_MODEL,
                         help='HF encoder for the "bertopic" method')
     parser.add_argument('--device', type=str, default=None, help='cuda / cpu (default: auto)')
@@ -294,7 +297,7 @@ def main():
     if 'bert' in methods:
         from segmentation.bert_segmenter import BertSegmenter
         print(f'Loading BERT encoder {args.bert_model}...')
-        bert = BertSegmenter(model_name=args.bert_model, device=args.device)
+        bert = BertSegmenter(model_name=args.bert_model, device=args.device, pooling=args.bert_pooling, prefix=args.bert_prefix)
 
     encoder = None
     if 'bertopic' in methods:
