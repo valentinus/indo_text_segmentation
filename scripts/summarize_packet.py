@@ -20,7 +20,8 @@ Backends
 
 Length budget: with --budget-words N every set gets about N words in total (Set A one summary of
 about N words; Sets B-D about N / number-of-segments words per segment), so that the sets are
-compared at equal length.
+compared at equal length. With --budget-ratio R the budget is R x the article's length in
+words (clipped to --budget-min/--budget-max), still the same for all four sets of an article.
 
 Examples
 --------
@@ -135,6 +136,11 @@ def main() -> None:
     p.add_argument('--budget-words', type=int, default=None,
                    help='Length-matched design: every set gets about this many words in total '
                         '(A: one summary of this length; B-D: the budget split evenly over their segments)')
+    p.add_argument('--budget-ratio', type=float, default=None,
+                   help='Dynamic budget: every set gets RATIO x (words in the source article), the same for '
+                        'all four sets of an article (e.g. 0.08); clipped to --budget-min/--budget-max')
+    p.add_argument('--budget-min', type=int, default=40)
+    p.add_argument('--budget-max', type=int, default=120)
     p.add_argument('--tokens-per-word', type=float, default=2.1,
                    help='Tokens per word of the summarizer, to turn the budget into token limits')
     p.add_argument('--out', required=True)
@@ -146,7 +152,15 @@ def main() -> None:
     done = json.load(open(args.out, encoding='utf-8')) if os.path.exists(args.out) else {}
     total = sum(len(segs) for a in articles for segs in a['segments'].values())
     t0, bar = time.time(), tqdm(total=total, desc='segments')
+    def budget_for(a):
+        if args.budget_ratio:
+            n = len(' '.join(a['segments']['A']).split())
+            return int(min(args.budget_max, max(args.budget_min, round(args.budget_ratio * n))))
+        return args.budget_words
+
+    budgets = {}
     for a in articles:
+        budgets[a['article_id']] = budget_for(a)
         if a['article_id'] in done and all(done[a['article_id']].get(s) for s in 'ABCD'):
             bar.update(sum(len(v) for v in a['segments'].values()))
             continue
@@ -154,7 +168,8 @@ def main() -> None:
         for s in 'ABCD':
             parts = []
             segs = a['segments'][s]
-            per = max(4, round(args.budget_words / len(segs))) if args.budget_words else None
+            b = budgets[a['article_id']]
+            per = max(4, round(b / len(segs))) if b else None
             for seg in segs:
                 parts.append(summarize(seg, per))
                 bar.update(1)
@@ -164,7 +179,8 @@ def main() -> None:
             json.dump(done, f, ensure_ascii=False, indent=1)
     bar.close()
     meta = {'backend': args.backend, 'model': args.model if args.backend != 'lead' else None,
-            'budget_words': args.budget_words,
+            'budget_words': args.budget_words, 'budget_ratio': args.budget_ratio,
+            'budget_min': args.budget_min, 'budget_max': args.budget_max, 'budgets': budgets,
             'lang': args.lang, 'articles': len(done), 'segments': total, 'seconds': round(time.time() - t0)}
     with open(os.path.splitext(args.out)[0] + '.meta.json', 'w') as f:
         json.dump(meta, f, indent=1)
