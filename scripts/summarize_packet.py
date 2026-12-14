@@ -60,12 +60,19 @@ class Summarizer:
         if self.backend == 'lead':
             return re.split(r'(?<=[.!?])\s+', text)[0]
         if self.backend == 'hf-seq2seq':
-            if self._pipe is None:
-                from transformers import pipeline
-                self._pipe = pipeline('summarization', model=self.model, device_map='auto')
-            out = self._pipe(text, truncation=True, max_length=self.max_new_tokens, no_repeat_ngram_size=2,
-                             num_beams=4)
-            return out[0]['summary_text'].strip()
+            # Direct generate() call: transformers 5 removed the 'summarization' pipeline.
+            import torch
+            from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+            if self._mdl is None:
+                self._tok = AutoTokenizer.from_pretrained(self.model)
+                self._mdl = AutoModelForSeq2SeqLM.from_pretrained(self.model).eval()
+                if torch.cuda.is_available():
+                    self._mdl = self._mdl.to('cuda')
+            enc = self._tok(text, truncation=True, max_length=512, return_tensors='pt').to(self._mdl.device)
+            with torch.no_grad():
+                out = self._mdl.generate(**enc, max_new_tokens=self.max_new_tokens, max_length=None, num_beams=4,
+                                         no_repeat_ngram_size=2, early_stopping=True)
+            return self._tok.decode(out[0], skip_special_tokens=True).strip()
         if self.backend == 'hf-chat':
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
