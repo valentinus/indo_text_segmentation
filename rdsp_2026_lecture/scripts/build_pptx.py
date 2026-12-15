@@ -636,9 +636,13 @@ text(s, 0.5, 3.2, 4.4, 1.0, "Expect: invented categories, labels that change bet
 text(s, 5.1, 1.7, 4.4, 0.4, "PROMPT B · codebook", size=14, bold=True, color=MAROON)
 code(s, 5.1, 2.1, 4.4, 1.0, "[role] + [context] + [7 codes]\n+ [rules] + [table format]", size=12)
 text(s, 5.1, 3.2, 4.4, 1.0, "Expect: labels you can compare one-to-one with the human majority.", size=13, color=SOFT)
-card(s, 0.5, 4.5, 9.0, 1.5, None,
-     "**Task:** run Prompt B, enter the AI labels next to your team’s majority, then unhide sheet **4_AI_labels** to see the reference AI run. Run it twice: which labels flip?",
-     fill=TINT, size=15)
+box(s, 0.5, 4.2, 9.0, 1.55, fill=TINT)
+text(s, 0.65, 4.3, 8.7, 1.4, [
+    "**1.** Paste Prompt B and the 20 comments into an AI chat (ChatGPT, Claude, Gemini…).",
+    "**2.** Write the AI’s answers in the **AI** columns, next to your group’s labels.",
+    "**3.** Ask again in a **new chat**. Did any label change? Then the AI is unsure about that comment.",
+    "**4.** Compare with my AI labels: in the spreadsheet, right-click a tab → Unhide → **4_AI_labels**."],
+    size=14, space=5)
 
 # 29 topic-dist (native chart)
 s = add_slide(L_TITLE_ONLY, "What People Talk About", "topic-dist", "Primary topic of 60 comments, labelled by an LLM with Prompt B")
