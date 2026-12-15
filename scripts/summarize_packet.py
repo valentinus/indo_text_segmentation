@@ -125,6 +125,28 @@ class Summarizer:
         raise ValueError(self.backend)
 
 
+def clean_summary(t: str) -> str:
+    """Rule-based clean-up applied identically to every set (--clean): drops empty or
+    unbalanced brackets, runs of punctuation, isolated single letters, spaced-letter runs
+    ("d e l") and an unfinished fragment after the last sentence end. Content is not changed."""
+    t = re.sub(r'\(([^()]*)\)', lambda m: '(' + m.group(1) + ')' if re.search(r'\w{2}', m.group(1)) else ' ', t)
+    t = re.sub(r'\([^()\w]*$', '', t)
+    t = re.sub(r'\(\s*(?=[^)]*$)([^\w(]*)', '', t)
+    t = re.sub(r'(?:[(\[]\s*[,.;\'"]*\s*)+(?=[\s,.]|$)', '', t)
+    t = re.sub(r'(?<=[\s,])[A-Za-z](?=\s*[,.]|\s*$)', '', t)
+    t = re.sub(r'(?:(?<=\s)|(?<=^))(?:[A-Za-z]\s){2,}[A-Za-z]?(?=[\s.,]|$)', '', t)
+    t = re.sub(r'(?<=\.)\s*[a-z]\.', '', t)
+    t = re.sub(r'(?<=\s)["\']\s*(?=[,.\s])', '', t)
+    t = re.sub(r'\s*([,.;:?!])(\s*[,.;:?!])+', r'\1', t)
+    t = re.sub(r'\s+([,.;:?!])', r'\1', t)
+    t = re.sub(r'\s{2,}', ' ', t).strip()
+    if not re.search(r'[.!?]["\')]?$', t):
+        m = list(re.finditer(r'[.!?]["\')]?(?=\s|$)', t))
+        if m and m[-1].end() > 0.6 * len(t):
+            t = t[:m[-1].end()]
+    return t
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--articles', required=True, help='articles.json from human_eval.py prepare')
@@ -143,6 +165,10 @@ def main() -> None:
     p.add_argument('--budget-max', type=int, default=120)
     p.add_argument('--tokens-per-word', type=float, default=2.1,
                    help='Tokens per word of the summarizer, to turn the budget into token limits')
+    p.add_argument('--a-tokens-per-word', type=float, default=None,
+                        help='Tokens per word for Set A only (one long generation needs a firmer minimum; 3.0 used in the paper)')
+    p.add_argument('--clean', action='store_true',
+                        help='Apply clean_summary() to every summary of every set; the raw output is kept in <out>.raw.json')
     p.add_argument('--out', required=True)
     args = p.parse_args()
 
@@ -170,17 +196,28 @@ def main() -> None:
             segs = a['segments'][s]
             b = budgets[a['article_id']]
             per = max(4, round(b / len(segs))) if b else None
+            tpw = summarize.tokens_per_word
+            if s == 'A' and args.a_tokens_per_word:
+                summarize.tokens_per_word = args.a_tokens_per_word
             for seg in segs:
                 parts.append(summarize(seg, per))
                 bar.update(1)
+            summarize.tokens_per_word = tpw
             out[s] = ' '.join(x for x in parts if x)
         done[a['article_id']] = out
         with open(args.out, 'w', encoding='utf-8') as f:  # save after every article (resumable)
             json.dump(done, f, ensure_ascii=False, indent=1)
     bar.close()
+    if args.clean:
+        with open(os.path.splitext(args.out)[0] + '.raw.json', 'w', encoding='utf-8') as f:
+            json.dump(done, f, ensure_ascii=False, indent=1)
+        done = {a: {s: clean_summary(v) for s, v in d.items()} for a, d in done.items()}
+        with open(args.out, 'w', encoding='utf-8') as f:
+            json.dump(done, f, ensure_ascii=False, indent=1)
     meta = {'backend': args.backend, 'model': args.model if args.backend != 'lead' else None,
             'budget_words': args.budget_words, 'budget_ratio': args.budget_ratio,
             'budget_min': args.budget_min, 'budget_max': args.budget_max, 'budgets': budgets,
+            'a_tokens_per_word': args.a_tokens_per_word, 'clean': args.clean,
             'lang': args.lang, 'articles': len(done), 'segments': total, 'seconds': round(time.time() - t0)}
     with open(os.path.splitext(args.out)[0] + '.meta.json', 'w') as f:
         json.dump(meta, f, indent=1)
