@@ -242,6 +242,9 @@ def main():
     parser.add_argument('--workers', type=int, default=1,
                         help='CPU processes for per-document evaluation (classic/topic methods only)')
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--shard', type=str, default=None,
+                        help='Evaluate only shard I of N ("I/N", 0-based) of the (sampled) documents; '
+                             'lets long CPU runs be split into resumable pieces')
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -274,6 +277,9 @@ def main():
     all_docs = docs
     if args.max_docs and len(docs) > args.max_docs:
         docs = random.Random(args.seed).sample(docs, args.max_docs)
+    if args.shard:
+        si, sn = map(int, args.shard.split('/'))
+        docs = docs[si::sn]
     if not docs:
         raise SystemExit('No documents passed the filters (try lowering --min-headings / --min-sentences).')
     print(f'Documents: {len(docs)} | avg sentences: {np.mean([len(d.sentences) for d in docs]):.1f} '
