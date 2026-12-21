@@ -108,7 +108,7 @@ class SentenceEncoder:
             out = self.model(**enc).last_hidden_state
             mask = enc['attention_mask'].unsqueeze(-1)
             pooled = (out*mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
-            emb.append(pooled.cpu().numpy())
+            emb.append(pooled.float().cpu().numpy())
         return np.vstack(emb)
 
 
@@ -123,4 +123,7 @@ def bertopic_topic_vectors(sentences: List[str], encoder: SentenceEncoder, min_t
         probs = np.zeros((len(sentences), K), dtype=float)
         for i, t in enumerate(topics):
             probs[i, max(0,t)] = 1.0
-    return np.asarray(probs, dtype=float)
+    probs = np.asarray(probs, dtype=float)
+    if probs.ndim == 1:  # HDBSCAN found a single topic: BERTopic returns one probability per sentence
+        probs = probs.reshape(-1, 1)
+    return probs
