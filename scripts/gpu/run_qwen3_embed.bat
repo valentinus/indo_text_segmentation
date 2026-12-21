@@ -1,4 +1,6 @@
 @echo off
+REM Always run from the repository root, wherever the script is started from
+cd /d "%~dp0..\.."
 REM Qwen3-Embedding-0.6B segmentation on the full corpora (Indonesian: the same 2000-document sample as
 REM the other encoders). Run from the repository root. Results: results_gpu\<lang>\bert\qwen3emb.pkl
 REM Re-running skips the languages that are already done.
