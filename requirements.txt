@@ -15,3 +15,6 @@ bertopic[hdbscan]
 wikiextractor>=3.1.0
 # llm segmentation (Claude API)
 anthropic
+# open-weight LLMs on a GPU (llm --llm-backend hf, summarize_packet.py hf-chat)
+accelerate
+bitsandbytes

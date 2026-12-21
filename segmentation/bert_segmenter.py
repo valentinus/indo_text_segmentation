@@ -10,7 +10,8 @@ from transformers import AutoTokenizer, AutoModel
 class BertSegmenter:
     def __init__(self, model_name: str = 'LazarusNLP/congen-indobert-base', device: Optional[str] = None,
                  pooling: str = 'mean', prefix: str = ''):
-        # pooling: 'mean' (Congen, NusaBERT, LaBSE-style mean, e5) or 'cls' (bge-m3);
+        # pooling: 'mean' (Congen, NusaBERT, LaBSE-style mean, e5), 'cls' (bge-m3) or
+        # 'last' (decoder embedders such as Qwen/Qwen3-Embedding-0.6B: last non-pad token);
         # prefix: text prepended to each sentence (e5 expects 'query: ').
         self.pooling, self.prefix = pooling, prefix
         self.device = device or ('cuda' if torch.cuda.is_available() else 'cpu')
@@ -29,7 +30,18 @@ class BertSegmenter:
             mask = enc['attention_mask'].unsqueeze(-1)
             summed = (last_hidden * mask).sum(dim=1)
             counts = mask.sum(dim=1).clamp(min=1)
-            pooled = last_hidden[:, 0] if self.pooling == 'cls' else summed / counts
+            if self.pooling == 'cls':
+                pooled = last_hidden[:, 0]
+            elif self.pooling == 'last':
+                m = enc['attention_mask']
+                if bool(m[:, -1].all()):  # left padding: the last position is real for every row
+                    pooled = last_hidden[:, -1]
+                else:
+                    idx = m.sum(dim=1) - 1
+                    pooled = last_hidden[torch.arange(last_hidden.size(0), device=last_hidden.device), idx]
+            else:
+                pooled = summed / counts
+            pooled = pooled.float()
             reps.append(pooled.cpu().numpy())
         return np.vstack(reps)
 
