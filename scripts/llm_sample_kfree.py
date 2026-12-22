@@ -55,7 +55,14 @@ def main():
     data = {l: load(l) for l in a.langs}
     for lang, rows in data.items():
         t = time.time()
-        for r in rows:
+        have = out.get(lang, {})
+        if all(len(have.get(st, {}).get(m, {})) == len(rows) for st, ms in
+               (('k', ['none', 'c99', 'cvs', 'bayesseg']), ('free', ['none', 'c99', 'cvs', 'bayesseg_md', 'texttiling']))
+               for m in ms):
+            rows_classical = []  # already scored
+        else:
+            rows_classical = rows
+        for r in rows_classical:
             s, k = r['sentences'], r['k']
             put(lang, 'k', 'none', r, []); put(lang, 'free', 'none', r, [])
             for setting, kk in (('k', k), ('free', None)):
@@ -90,7 +97,7 @@ def main():
             seg = BertSegmenter(model_name=model, device='cpu', pooling=pooling, prefix=prefix)
             enc, cache = seg.encode, {}
 
-            def cached(sents, batch_size=256, _enc=enc, _c=cache):
+            def cached(sents, batch_size=32, _enc=enc, _c=cache):
                 key = tuple(sents)
                 if key not in _c:
                     _c.clear(); _c[key] = _enc(sents, batch_size)
@@ -101,9 +108,14 @@ def main():
                 if len(done) == len(rows) and len(out[lang]['k'].get(name, {})) == len(rows):
                     continue  # already scored (resume after an interruption)
                 t = time.time()
-                for r in rows:
+                for i, r in enumerate(rows):
+                    if r['doc_key'] in done and r['doc_key'] in out[lang]['k'].get(name, {}):
+                        continue
                     put(lang, 'k', name, r, seg.segment(r['sentences'], k_segments=r['k'], window=3))
                     put(lang, 'free', name, r, seg.segment(r['sentences'], k_segments=None, window=3))
+                    done = out[lang]['free'][name]
+                    if i % 10 == 9:
+                        json.dump(out, open(a.out, 'w'))  # partial save (resumable per document)
                 print(f'{lang}: {name} done in {time.time()-t:.0f}s', flush=True)
                 json.dump(out, open(a.out, 'w'))
             del seg

@@ -20,10 +20,12 @@ class BertSegmenter:
         self.model.eval()
 
     @torch.no_grad()
-    def encode(self, sentences: List[str], batch_size: int = 256) -> np.ndarray:
+    def encode(self, sentences: List[str], batch_size: int = 32) -> np.ndarray:
+        # batches of similar length (less padding; same embeddings), returned in the original order
+        order = sorted(range(len(sentences)), key=lambda j: len(sentences[j]))
         reps = []
         for i in range(0, len(sentences), batch_size):
-            batch = [self.prefix + s for s in sentences[i:i+batch_size]]
+            batch = [self.prefix + sentences[j] for j in order[i:i+batch_size]]
             enc = self.tok(batch, padding=True, truncation=True, max_length=256, return_tensors='pt').to(self.device)
             out = self.model(**enc)
             last_hidden = out.last_hidden_state
@@ -43,7 +45,10 @@ class BertSegmenter:
                 pooled = summed / counts
             pooled = pooled.float()
             reps.append(pooled.cpu().numpy())
-        return np.vstack(reps)
+        X = np.vstack(reps)
+        out = np.empty_like(X)
+        out[order] = X
+        return out
 
     def segment(self, sentences: List[str], k_segments: Optional[int] = None, window: int = 3) -> List[int]:
         n = len(sentences)
