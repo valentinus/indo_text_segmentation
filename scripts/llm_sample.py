@@ -13,7 +13,7 @@ compared with the LLMs on identical documents.
 
 Usage:
   python scripts/llm_sample.py export --langs jv su min mad ban id --max-docs 100
-  python scripts/llm_sample.py prompts --langs jv --out llm_inputs
+  python scripts/llm_sample.py prompts --langs jv --out llm_inputs [--mode auto]
   python scripts/llm_sample.py score --langs jv --answers llm_answers --pickle results_opus
 """
 from __future__ import annotations
@@ -35,12 +35,16 @@ from utils import SegmentResult, pk_metric, windowdiff  # noqa: E402
 
 SAMPLE_DIR = os.path.join('dataset', 'llm_sample')
 PROMPT_FILE = os.path.join('prompts', 'llm_segmentation_k_zeroshot.txt')
+PROMPT_FILE_AUTO = os.path.join('prompts', 'llm_segmentation_auto_zeroshot.txt')
 
 
-def task_text(language: str, sentences, k: int) -> str:
-    """Identical to LLMSegmenter._task_text in mode='k' (zero-shot, k given)."""
+def task_text(language: str, sentences, k=None) -> str:
+    """Identical to LLMSegmenter._task_text: mode='k' when k is given, mode='auto' when k is None."""
     n = len(sentences)
-    how_many = f"The document has exactly {k} sections, so return exactly {k - 1} sentence numbers."
+    if k:
+        how_many = f"The document has exactly {k} sections, so return exactly {k - 1} sentence numbers."
+    else:
+        how_many = "Decide how many sections the document has."
     return (
         f"The following {language} document has {n} numbered sentences. "
         f"Split it into contiguous topical sections. {how_many}\n"
@@ -90,6 +94,16 @@ def cmd_export(a):
                 .replace('exactly 1 sentence', 'exactly {k_minus_1} sentence')
                 .split('Document:\n')[0] + 'Document:\n{numbered_sentences}\n')
     print(f'prompt template -> {PROMPT_FILE}')
+    with open(PROMPT_FILE_AUTO, 'w', encoding='utf-8') as f:
+        f.write('# LLM segmentation prompt: zero-shot, number of sections NOT given (k-free).\n'
+                '# Same text as segmentation/llm_segmenter.py (mode="auto", shots=0).\n'
+                '# {language}, {n} and {numbered_sentences} are filled per document;\n'
+                '# sentences are numbered "[1] ...", "[2] ...", one per line.\n\n'
+                '=== SYSTEM ===\n' + SYSTEM_PROMPT + '\n\n=== USER ===\n' +
+                task_text('{language}', ['{s}'] * 2, None)
+                .replace('has 2 numbered', 'has {n} numbered')
+                .split('Document:\n')[0] + 'Document:\n{numbered_sentences}\n')
+    print(f'prompt template -> {PROMPT_FILE_AUTO}')
 
 
 def read_sample(lang):
@@ -104,7 +118,7 @@ def cmd_prompts(a):
         os.makedirs(out, exist_ok=True)
         for r in read_sample(lang):
             with open(os.path.join(out, f"{r['doc_key']}.txt"), 'w', encoding='utf-8') as f:
-                f.write('SYSTEM:\n' + SYSTEM_PROMPT + '\n\nUSER:\n' + task_text(name, r['sentences'], r['k']) + '\n')
+                f.write('SYSTEM:\n' + SYSTEM_PROMPT + '\n\nUSER:\n' + task_text(name, r['sentences'], None if a.mode == 'auto' else r['k']) + '\n')
         print(f'{lang}: prompts -> {out}')
 
 
@@ -128,7 +142,10 @@ def cmd_score(a):
             res.append(SegmentResult(sentences=r['sentences'], true_boundaries=gold, pred_boundaries=pred,
                                      pk_scores=pk_metric(gold, pred, n), windiff_scores=windowdiff(gold, pred, n)))
         import numpy as np
+        npred = [len(r.pred_boundaries) + 1 for r in res]; ngold = [len(r.true_boundaries) + 1 for r in res]
+        import numpy as np
         print(f"{lang}: n={len(res)} missing/invalid={missing} exact_k={exact} "
+              f"k_pred/k_gold={np.mean(npred):.2f}/{np.mean(ngold):.2f} "
               f"Pk={np.mean([r.pk_scores for r in res]):.4f} WD={np.mean([r.windiff_scores for r in res]):.4f}")
         if a.pickle:
             os.makedirs(os.path.join(a.pickle, lang), exist_ok=True)
@@ -147,6 +164,7 @@ def main():
             s.add_argument('--seed', type=int, default=42)
         if name == 'prompts':
             s.add_argument('--out', required=True)
+            s.add_argument('--mode', choices=['k', 'auto'], default='k', help='auto: k not given')
         if name == 'score':
             s.add_argument('--answers', required=True)
             s.add_argument('--pickle', default=None)
