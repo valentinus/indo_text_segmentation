@@ -84,6 +84,8 @@ def main():
     if a.encoders:
         from segmentation.bert_segmenter import BertSegmenter
         for name in a.encoders:
+            if all(len(out.get(l, {}).get('free', {}).get(name, {})) == len(rows) for l, rows in data.items()):
+                continue
             model, pooling, prefix = ENCODERS[name]
             seg = BertSegmenter(model_name=model, device='cpu', pooling=pooling, prefix=prefix)
             enc, cache = seg.encode, {}
@@ -95,6 +97,9 @@ def main():
                 return _c[key]
             seg.encode = cached
             for lang, rows in data.items():
+                done = out.get(lang, {}).get('free', {}).get(name, {})
+                if len(done) == len(rows) and len(out[lang]['k'].get(name, {})) == len(rows):
+                    continue  # already scored (resume after an interruption)
                 t = time.time()
                 for r in rows:
                     put(lang, 'k', name, r, seg.segment(r['sentences'], k_segments=r['k'], window=3))
