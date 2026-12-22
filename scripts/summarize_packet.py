@@ -169,6 +169,8 @@ def main() -> None:
                         help='Tokens per word for Set A only (one long generation needs a firmer minimum; 3.0 used in the paper)')
     p.add_argument('--clean', action='store_true',
                         help='Apply clean_summary() to every summary of every set; the raw output is kept in <out>.raw.json')
+    p.add_argument('--sets', default='ABCD',
+                   help="sets to summarize, e.g. 'CE' to add or redo only those (others are kept from --out)")
     p.add_argument('--out', required=True)
     args = p.parse_args()
 
@@ -176,7 +178,7 @@ def main() -> None:
     summarize = Summarizer(args.backend, args.model, args.lang, args.four_bit, args.max_new_tokens,
                            args.tokens_per_word)
     done = json.load(open(args.out, encoding='utf-8')) if os.path.exists(args.out) else {}
-    total = sum(len(segs) for a in articles for segs in a['segments'].values())
+    total = sum(len(segs) for a in articles for s, segs in a['segments'].items() if s in args.sets)
     t0, bar = time.time(), tqdm(total=total, desc='segments')
     def budget_for(a):
         if args.budget_ratio:
@@ -187,11 +189,11 @@ def main() -> None:
     budgets = {}
     for a in articles:
         budgets[a['article_id']] = budget_for(a)
-        if a['article_id'] in done and all(done[a['article_id']].get(s) for s in 'ABCD'):
-            bar.update(sum(len(v) for v in a['segments'].values()))
+        if a['article_id'] in done and all(done[a['article_id']].get(s) for s in args.sets):
+            bar.update(sum(len(v) for s, v in a['segments'].items() if s in args.sets))
             continue
-        out = {}
-        for s in 'ABCD':
+        out = dict(done.get(a['article_id'], {}))
+        for s in args.sets:
             parts = []
             segs = a['segments'][s]
             b = budgets[a['article_id']]
@@ -211,13 +213,13 @@ def main() -> None:
     if args.clean:
         with open(os.path.splitext(args.out)[0] + '.raw.json', 'w', encoding='utf-8') as f:
             json.dump(done, f, ensure_ascii=False, indent=1)
-        done = {a: {s: clean_summary(v) for s, v in d.items()} for a, d in done.items()}
+        done = {a: {s: (clean_summary(v) if s in args.sets else v) for s, v in d.items()} for a, d in done.items()}
         with open(args.out, 'w', encoding='utf-8') as f:
             json.dump(done, f, ensure_ascii=False, indent=1)
     meta = {'backend': args.backend, 'model': args.model if args.backend != 'lead' else None,
             'budget_words': args.budget_words, 'budget_ratio': args.budget_ratio,
             'budget_min': args.budget_min, 'budget_max': args.budget_max, 'budgets': budgets,
-            'a_tokens_per_word': args.a_tokens_per_word, 'clean': args.clean,
+            'a_tokens_per_word': args.a_tokens_per_word, 'clean': args.clean, 'sets': args.sets,
             'lang': args.lang, 'articles': len(done), 'segments': total, 'seconds': round(time.time() - t0)}
     with open(os.path.splitext(args.out)[0] + '.meta.json', 'w') as f:
         json.dump(meta, f, indent=1)
