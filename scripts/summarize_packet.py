@@ -53,6 +53,21 @@ def prompt(text: str, lang: str, words: int = None) -> str:
             f"Keep the main facts. Reply with the summary only, in {en}.\n\n{text}")
 
 
+
+def _no_compile(torch, mdl):
+    """Generate without torch.compile. Recent transformers compile the generation step for models with a
+    static/hybrid cache (Gemma 2, e.g. Sahabat-AI); on Windows with the Microsoft Store Python this fails with
+    OSError [Errno 22] on python.exe, and it brings nothing for one-at-a-time generation."""
+    try:
+        torch._dynamo.config.disable = True
+    except Exception:
+        pass
+    try:
+        mdl.generation_config.disable_compile = True
+    except Exception:
+        pass
+
+
 class Summarizer:
     def __init__(self, backend: str, model: str, lang: str, four_bit: bool = False, max_new_tokens: int = 96,
                  tokens_per_word: float = 2.1):
@@ -99,6 +114,7 @@ class Summarizer:
                 else:
                     kw['torch_dtype'] = torch.bfloat16
                 self._mdl = AutoModelForCausalLM.from_pretrained(self.model, **kw).eval()
+                _no_compile(torch, self._mdl)
             msgs = [{'role': 'user', 'content': prompt(text, self.lang, words)}]
             try:
                 ids = self._tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt',

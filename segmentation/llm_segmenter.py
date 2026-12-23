@@ -71,6 +71,20 @@ def numbers_to_bounds(numbers: Sequence[int], n: int) -> List[int]:
     return sorted({int(x) - 1 for x in numbers if 1 < int(x) <= n})
 
 
+def _no_compile(torch, mdl):
+    """Generate without torch.compile. Recent transformers compile the generation step for models with a
+    static/hybrid cache (Gemma 2, e.g. Sahabat-AI); on Windows with the Microsoft Store Python this fails with
+    OSError [Errno 22] on python.exe, and it brings nothing for one-at-a-time generation."""
+    try:
+        torch._dynamo.config.disable = True
+    except Exception:
+        pass
+    try:
+        mdl.generation_config.disable_compile = True
+    except Exception:
+        pass
+
+
 class LLMSegmenter:
     def __init__(
         self,
@@ -202,6 +216,7 @@ class LLMSegmenter:
             kw['torch_dtype'] = torch.bfloat16
         mdl = AutoModelForCausalLM.from_pretrained(self.model, **kw)
         mdl.eval()
+        _no_compile(torch, mdl)
         return tok, mdl
 
     def _hf_prompt_ids(self, tok, sentences, k_segments):
@@ -276,7 +291,9 @@ class LLMSegmenter:
                 self.n_calls += 1
                 n_err, n_calls = self.n_call_errors, self.n_calls
             if n_err <= 3:
+                import traceback
                 print(f'\nLLM call FAILED ({n_err}): {rec["error"][:500]}', flush=True)
+                traceback.print_exc()
             if n_calls >= self.fail_fast and n_err == n_calls:
                 raise RuntimeError(f'The first {n_calls} LLM calls all failed; stopping. Last error: {rec["error"][:500]}')
         else:

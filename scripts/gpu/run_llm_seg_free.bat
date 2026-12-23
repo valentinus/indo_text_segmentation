@@ -5,6 +5,7 @@ REM Open-weight LLM segmentation: Sahabat-AI (Gemma 2 9B, 4-bit), number of sect
 REM on a fixed sample of 100 documents per language. Run from the repository root.
 REM Every answer is cached in results_gpu\<lang>\llm_cache\, so an interrupted run resumes where it stopped.
 set PYTHONWARNINGS=ignore
+set TORCHDYNAMO_DISABLE=1
 for %%L in (jv su min mad ban id) do (
   echo === %%L
   python main.py --lang %%L --method llm --llm-backend hf ^
