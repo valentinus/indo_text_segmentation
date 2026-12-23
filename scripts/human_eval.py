@@ -42,7 +42,8 @@ sys.path.insert(0, ROOT)
 
 SETS = ['A', 'B', 'C', 'D']
 SET_NAMES = {'A': 'unsegmented', 'B': 'fixed-size segmentation',
-             'C': 'automatic segmentation', 'D': 'gold-standard segmentation'}
+             'C': 'automatic segmentation', 'D': 'gold-standard segmentation',
+             'E': 'LLM segmentation'}
 CRITERIA = ['informativeness', 'coherence', 'conciseness']
 # Studentized range q_0.05 / sqrt(2) for the Nemenyi test (Demsar 2006), by number of systems k.
 Q05 = {2: 1.960, 3: 2.343, 4: 2.569, 5: 2.728, 6: 2.850}
@@ -208,6 +209,7 @@ def analyze(args) -> None:
 
     articles = sorted({a for a, _, _ in ranks})
     annotators = sorted({n for _, _, n in ranks})
+    SETS = sorted(set(key.values()))  # the conditions in the key, e.g. A-D or A, B, D, E
     k = len(SETS)
     report = {}
     for crit in CRITERIA + ['overall']:
@@ -242,7 +244,7 @@ def analyze(args) -> None:
         print('| --- | --- | --- |')
         for s in sorted(SETS, key=lambda s: r['avg_rank'][s]):
             other = ', '.join(f'Set {t}' for t in r['significantly_different_from'][s]) or 'none'
-            print(f"| Set {s} ({SET_NAMES[s]}) | {r['avg_rank'][s]:.2f} | {other} |")
+            print(f"| Set {s} ({SET_NAMES.get(s, s)}) | {r['avg_rank'][s]:.2f} | {other} |")
 
     if args.out:
         os.makedirs(args.out, exist_ok=True)
