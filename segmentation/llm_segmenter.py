@@ -96,6 +96,7 @@ class LLMSegmenter:
         self.cache_path = cache_path
         self.hf_4bit, self.hf_max_new_tokens = hf_4bit, hf_max_new_tokens
         self._cache: Dict[str, dict] = {}
+        self.n_calls, self.n_call_errors, self.fail_fast = 0, 0, 3  # stop if the first calls all fail
         self._lock = threading.Lock()
         self._client = None
         self._hf = None
@@ -270,6 +271,17 @@ class LLMSegmenter:
         except Exception as e:  # keep the run going; record the failure
             rec = {"numbers": [], "error": f"{type(e).__name__}: {e}"}
             key = None  # do not cache transient failures
+            with self._lock:
+                self.n_call_errors += 1
+                self.n_calls += 1
+                n_err, n_calls = self.n_call_errors, self.n_calls
+            if n_err <= 3:
+                print(f'\nLLM call FAILED ({n_err}): {rec["error"][:500]}', flush=True)
+            if n_calls >= self.fail_fast and n_err == n_calls:
+                raise RuntimeError(f'The first {n_calls} LLM calls all failed; stopping. Last error: {rec["error"][:500]}')
+        else:
+            with self._lock:
+                self.n_calls += 1
         rec['n_sentences'] = len(sentences)
         rec['k_given'] = k_segments if self.mode == 'k' else None
         if key:
@@ -301,7 +313,7 @@ class LLMSegmenter:
         recs = [self._cache.get(self._key(d.sentences, len(d.true_boundaries) + 1)) for d in docs]
         recs = [r for r in recs if r]
         if not recs:
-            return {}
+            return {'n_answers': 0, 'n_call_errors': self.n_call_errors}
         tin = sum(r.get('input_tokens', 0) + r.get('cache_read_tokens', 0) + r.get('cache_write_tokens', 0) for r in recs)
         tout = sum(r.get('output_tokens', 0) for r in recs)
         price = PRICES.get(self.model)
@@ -309,6 +321,7 @@ class LLMSegmenter:
         return {
             'n_answers': len(recs),
             'n_errors': sum(1 for r in recs if r.get('error')),
+            'n_call_errors': self.n_call_errors,  # calls that raised (not cached; segmented as no boundary)
             'n_fallback_served': sum(1 for r in recs if r.get('served_model') not in (None, self.model, 'mock')),
             'k_exact_rate': (round(sum(1 for r in k_ok if len(set(r.get('numbers') or [])) == r['k_given'] - 1) / len(k_ok), 4)
                              if k_ok else None),
