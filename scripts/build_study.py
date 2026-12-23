@@ -29,8 +29,14 @@ CRITERIA_SETS = {
     'overall': [('overall', 'Peringkat keseluruhan')],
 }
 CRITERIA = CRITERIA_SETS['three']
-LABELS = ['S1', 'S2', 'S3', 'S4']
 LANG_ID = {'jv': 'Jawa', 'su': 'Sunda', 'mad': 'Madura', 'ban': 'Bali', 'min': 'Minangkabau', 'id': 'Indonesia'}
+
+
+def summary_of(summ: dict, sets: str) -> str:
+    """Summary text for a label's condition; 'D+E' stands for conditions with one identical summary."""
+    texts = {(summ[s] or '').strip() for s in sets.split('+')}
+    assert len(texts) == 1, f'merged conditions {sets} do not have identical summaries'
+    return summ[sets.split('+')[0]]
 
 
 def load(dir_: str):
@@ -66,10 +72,11 @@ def booklet(articles, summaries, key, lang: str, out_html: str) -> None:
              f'<style>{css}</style></head><body>',
              '<div class="page"><h1>Buku Bacaan Penilaian Ringkasan</h1>'
              f'<p>Bahasa {H.escape(LANG_ID.get(lang, lang))} &mdash; {len(articles)} artikel</p>'
-             '<p>Untuk setiap artikel, bacalah <b>teks sumber</b> terlebih dahulu, lalu keempat ringkasan '
-             '(<b>S1&ndash;S4</b>). Isilah peringkat pada <b>Formulir Penilaian</b> (berkas Excel): 1 = terbaik, '
-             + ('4 = terburuk, satu peringkat keseluruhan per artikel yang mempertimbangkan keinformatifan dan '
-                'koherensi sekaligus. Setiap peringkat 1&ndash;4 dipakai tepat satu kali per artikel. '
+             '<p>Untuk setiap artikel, bacalah <b>teks sumber</b> terlebih dahulu, lalu semua ringkasannya '
+             '(biasanya <b>S1&ndash;S4</b>; pada sebagian artikel lebih sedikit). Isilah peringkat pada <b>Formulir '
+             'Penilaian</b> (berkas Excel): 1 = terbaik, '
+             + ('angka terbesar = terburuk, satu peringkat keseluruhan per artikel yang mempertimbangkan '
+                'keinformatifan dan koherensi sekaligus. Setiap angka dipakai tepat satu kali per artikel. '
                 if len(CRITERIA) == 1 else
                 '4 = terburuk, untuk setiap kriteria (keinformatifan, koherensi, keringkasan). Setiap peringkat '
                 '1&ndash;4 dipakai tepat satu kali per kriteria per artikel. ') +
@@ -81,8 +88,8 @@ def booklet(articles, summaries, key, lang: str, out_html: str) -> None:
         aid = a['article_id']
         parts.append(f'<div class="page"><h2>Artikel {H.escape(aid)}</h2><h3>Teks sumber</h3>'
                      f'<div class="src">{H.escape(" ".join(a["segments"]["A"]))}</div><h3>Ringkasan</h3>')
-        for lab in LABELS:
-            text = summaries[aid][key[aid][lab]] or '(ringkasan kosong)'
+        for lab in sorted(key[aid], key=lambda x: int(x[1:])):
+            text = summary_of(summaries[aid], key[aid][lab]) or '(ringkasan kosong)'
             parts.append(f'<div class="sum"><span class="lab">{lab}</span>{H.escape(text)}</div>')
         parts.append('</div>')
     parts.append('</body></html>')
@@ -116,7 +123,8 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
     ws['A1'].font = Font(bold=True)
     ws['B1'].fill = PatternFill('solid', fgColor='FFF2CC')
     ws['C1'] = 'Isi dengan kode yang diberikan peneliti (bukan nama).'
-    ws['A2'] = ('Isi peringkat 1 (terbaik) sampai 4 (terburuk). Setiap angka dipakai tepat satu kali '
+    ws['A2'] = ('Isi peringkat 1 (terbaik) sampai jumlah ringkasan artikel itu (angka terbesar = terburuk). '
+                'Setiap angka dipakai tepat satu kali '
                 + ('untuk setiap artikel (peringkat keseluruhan: keinformatifan dan koherensi). '
                    if len(CRITERIA) == 1 else 'per kriteria untuk setiap artikel. ')
                 + 'Sel berwarna merah = angka dipakai lebih dari sekali.')
@@ -133,24 +141,29 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
     widths = [5, 10, 10, 90] + [15] * len(CRITERIA)
     for j, w in enumerate(widths, 1):
         ws.column_dimensions[chr(64 + j)].width = w
-    dv = DataValidation(type='list', formula1='"1,2,3,4"', allow_blank=True, showErrorMessage=True,
-                        errorTitle='Nilai tidak valid', error='Isi dengan 1, 2, 3, atau 4.')
-    ws.add_data_validation(dv)
+    dvs = {}
+    for n_ in (2, 3, 4):
+        nums = ','.join(str(i) for i in range(1, n_ + 1))
+        dvs[n_] = DataValidation(type='list', formula1=f'"{nums}"', allow_blank=True, showErrorMessage=True,
+                                 errorTitle='Nilai tidak valid', error=f'Isi dengan angka 1 sampai {n_}.')
+        ws.add_data_validation(dvs[n_])
     r = 5
     band = PatternFill('solid', fgColor='F3F6F8')
     for n, a in enumerate(articles, 1):
         aid = a['article_id']
         first = r
-        for lab in LABELS:
+        labs = sorted(key[aid], key=lambda x: int(x[1:]))
+        dv_a = dvs[len(labs)]
+        for lab in labs:
             ws.cell(row=r, column=1, value=n)
             ws.cell(row=r, column=2, value=aid)
             ws.cell(row=r, column=3, value=lab).alignment = Alignment(horizontal='center')
-            t = ws.cell(row=r, column=4, value=summaries[aid][key[aid][lab]])
+            t = ws.cell(row=r, column=4, value=summary_of(summaries[aid], key[aid][lab]))
             t.alignment = Alignment(wrap_text=True, vertical='top')
             for j in range(5, last + 1):
                 c = ws.cell(row=r, column=j)
                 c.alignment = Alignment(horizontal='center', vertical='center')
-                dv.add(c)
+                dv_a.add(c)
             if n % 2 == 0:
                 for j in range(1, last + 1):
                     ws.cell(row=r, column=j).fill = band
@@ -208,7 +221,7 @@ def collect(args) -> None:
     by = defaultdict(list)
     for x in rows:
         by[(x['annotator'], x['article_id'], x['criterion'])].append(x['rank'])
-    bad = [k for k, v in by.items() if sorted(v) != [1, 2, 3, 4]]
+    bad = [k for k, v in by.items() if sorted(v) != list(range(1, len(v) + 1))]
     with open(args.out, 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=['annotator', 'article_id', 'criterion', 'label', 'rank'])
         w.writeheader()

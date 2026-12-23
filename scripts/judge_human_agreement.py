@@ -21,11 +21,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import itertools
 from collections import defaultdict
 
 import numpy as np
-from scipy.stats import kendalltau, spearmanr
+from scipy.stats import kendalltau, rankdata, spearmanr
+
+from human_eval import expand_merged, merge_identical
 
 
 def load(spec):
@@ -34,12 +37,12 @@ def load(spec):
     out = defaultdict(dict)  # (article, criterion) -> {set: rank}
     for r in csv.DictReader(open(rk, encoding='utf-8')):
         out[(r['article_id'], r['criterion'])][lab[(r['article_id'], r['label'])]] = int(r['rank'])
-    return out
+    return {k: expand_merged(v) for k, v in out.items()}
 
 
 def rerank(d, sets):
-    keep = sorted(sets, key=lambda s: d[s])
-    return {s: i + 1 for i, s in enumerate(keep)}
+    """Ranks 1..len(sets) among the shared conditions; ties get midranks."""
+    return dict(zip(sets, rankdata([d[s] for s in sets])))
 
 
 def main():
@@ -48,9 +51,15 @@ def main():
     p.add_argument('--human', default='human', help='name of the human source')
     p.add_argument('--sets', default='ABDE', help='conditions ranked by all sources')
     p.add_argument('--boot', type=int, default=5000)
+    p.add_argument('--merge-identical', default=None,
+                   help='summaries.json ({article: {set: text}}): conditions with identical summaries get the mean of '
+                        'their ranks in every source, as in a study that shows such summaries once')
     a = p.parse_args()
     sets = list(a.sets)
     src = {s.split('=', 1)[0]: load(s.split('=', 1)[1]) for s in a.sources}
+    if a.merge_identical:
+        summ = json.load(open(a.merge_identical, encoding='utf-8'))
+        src = {n: {k: merge_identical(v, summ[k[0]]) for k, v in d.items()} for n, d in src.items()}
     items = sorted(set.intersection(*(
         {k for k, v in d.items() if all(x in v for x in sets)} for d in src.values())))
     R = {n: {k: rerank(d[k], sets) for k in items} for n, d in src.items()}
@@ -73,7 +82,8 @@ def main():
                 by_art[k[0]].append(v)
             A = list(by_art)
             bs = [np.mean(np.concatenate([by_art[A[i]] for i in rng.integers(0, len(A), len(A))])) for _ in range(a.boot)]
-            top = np.mean([min(R[a.human][k], key=R[a.human][k].get) == min(R[o][k], key=R[o][k].get) for k in keys])
+            best = lambda r: {s for s in sets if r[s] == min(r.values())}
+            top = np.mean([bool(best(R[a.human][k]) & best(R[o][k])) for k in keys])
             print(f'  human-{o:8s} tau={t.mean():+.3f} [{np.percentile(bs, 2.5):+.3f}, {np.percentile(bs, 97.5):+.3f}]  top-1 agree={top:.2f}')
         jj = [tau(x, y, keys).mean() for x, y in itertools.combinations(others, 2)]
         if jj:

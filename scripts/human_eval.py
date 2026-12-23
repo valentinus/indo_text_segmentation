@@ -187,6 +187,35 @@ def kendall_w(rankings: List[List[float]]) -> float:
     return 12 * s / (m ** 2 * (k ** 3 - k))
 
 
+def expand_merged(d):
+    """{set or 'D+E': rank} -> {set: midrank}. A label that stands for several conditions with an identical
+    summary (shown once) occupies one slot per condition; its conditions share the mean of those slots."""
+    order = sorted(d, key=d.get)
+    out, pos = {}, 1
+    for s in order:
+        members = s.split('+')
+        mid = pos + (len(members) - 1) / 2
+        for m in members:
+            out[m] = mid
+        pos += len(members)
+    return out
+
+
+def merge_identical(d, summaries):
+    """{set: rank} -> ranks where conditions with identical summaries get the mean of their ranks
+    (applied to raters who saw identical summaries separately, e.g. the LLM judges)."""
+    groups = defaultdict(list)
+    for s in d:
+        groups[(summaries.get(s) or '').strip()].append(s)
+    out = dict(d)
+    for g in groups.values():
+        if len(g) > 1:
+            m = sum(d[s] for s in g) / len(g)
+            for s in g:
+                out[s] = m
+    return out
+
+
 def analyze(args) -> None:
     from scipy.stats import friedmanchisquare
 
@@ -204,12 +233,13 @@ def analyze(args) -> None:
                 simulated |= row.get('simulated') == '1' or 'SIMULATED' in os.path.basename(path)
                 s = key[(row['article_id'], row['label'])]
                 ranks[(row['article_id'], row['criterion'], row['annotator'])][s] = float(row['rank'])
+    ranks = defaultdict(dict, {k: expand_merged(v) for k, v in ranks.items()})
     if simulated:
         print('#' * 72 + '\n# SIMULATED RANKINGS - format demo only, not results. Do not report.\n' + '#' * 72)
 
     articles = sorted({a for a, _, _ in ranks})
     annotators = sorted({n for _, _, n in ranks})
-    SETS = sorted(set(key.values()))  # the conditions in the key, e.g. A-D or A, B, D, E
+    SETS = sorted({m for v in key.values() for m in v.split('+')})  # conditions, e.g. A, C, D, E ('D+E' = shown once)
     k = len(SETS)
     report = {}
     present = {c for _, c, _ in ranks}
@@ -224,6 +254,7 @@ def analyze(args) -> None:
             vals = []
             for s in SETS:
                 xs = [ranks[(a, c, n)][s] for c in crits for n in annotators if s in ranks.get((a, c, n), {})]
+                assert xs, (a, s)
                 vals.append(sum(xs) / len(xs))
             blocks.append(_rank(vals))
             for c in crits:
