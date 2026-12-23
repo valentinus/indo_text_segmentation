@@ -212,8 +212,12 @@ def analyze(args) -> None:
     SETS = sorted(set(key.values()))  # the conditions in the key, e.g. A-D or A, B, D, E
     k = len(SETS)
     report = {}
-    for crit in CRITERIA + ['overall']:
-        crits = CRITERIA if crit == 'overall' else [crit]
+    present = {c for _, c, _ in ranks}
+    base = [c for c in CRITERIA if c in present]
+    # forms with separate criteria get an 'overall' = mean over them; a form with one overall rank
+    # (build_study.py --criteria overall) is analysed as it is
+    for crit in base + ['overall']:
+        crits = (base or ['overall']) if crit == 'overall' else [crit]
         blocks, ws = [], []
         for a in articles:
             # mean rank of each set over annotators (and criteria for 'overall'), re-ranked per article

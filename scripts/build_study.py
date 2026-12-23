@@ -23,7 +23,12 @@ import shutil
 import subprocess
 from collections import defaultdict
 
-CRITERIA = [('informativeness', 'Keinformatifan'), ('coherence', 'Koherensi'), ('conciseness', 'Keringkasan')]
+CRITERIA_SETS = {
+    'three': [('informativeness', 'Keinformatifan'), ('coherence', 'Koherensi'), ('conciseness', 'Keringkasan')],
+    # one overall ranking that weighs informativeness and coherence together (length is fixed by design)
+    'overall': [('overall', 'Peringkat keseluruhan')],
+}
+CRITERIA = CRITERIA_SETS['three']
 LABELS = ['S1', 'S2', 'S3', 'S4']
 LANG_ID = {'jv': 'Jawa', 'su': 'Sunda', 'mad': 'Madura', 'ban': 'Bali', 'min': 'Minangkabau', 'id': 'Indonesia'}
 
@@ -63,8 +68,12 @@ def booklet(articles, summaries, key, lang: str, out_html: str) -> None:
              f'<p>Bahasa {H.escape(LANG_ID.get(lang, lang))} &mdash; {len(articles)} artikel</p>'
              '<p>Untuk setiap artikel, bacalah <b>teks sumber</b> terlebih dahulu, lalu keempat ringkasan '
              '(<b>S1&ndash;S4</b>). Isilah peringkat pada <b>Formulir Penilaian</b> (berkas Excel): 1 = terbaik, '
-             '4 = terburuk, untuk setiap kriteria (keinformatifan, koherensi, keringkasan). Setiap peringkat '
-             '1&ndash;4 dipakai tepat satu kali per kriteria per artikel. Petunjuk lengkap ada di dokumen '
+             + ('4 = terburuk, satu peringkat keseluruhan per artikel yang mempertimbangkan keinformatifan dan '
+                'koherensi sekaligus. Setiap peringkat 1&ndash;4 dipakai tepat satu kali per artikel. '
+                if len(CRITERIA) == 1 else
+                '4 = terburuk, untuk setiap kriteria (keinformatifan, koherensi, keringkasan). Setiap peringkat '
+                '1&ndash;4 dipakai tepat satu kali per kriteria per artikel. ') +
+             'Petunjuk lengkap ada di dokumen '
              '<i>Petunjuk Penilaian</i>.</p>'
              '<p class="note">Urutan S1&ndash;S4 diacak untuk setiap artikel; label yang sama di artikel lain '
              'tidak berarti sistem yang sama.</p></div>']
@@ -107,8 +116,10 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
     ws['A1'].font = Font(bold=True)
     ws['B1'].fill = PatternFill('solid', fgColor='FFF2CC')
     ws['C1'] = 'Isi dengan kode yang diberikan peneliti (bukan nama).'
-    ws['A2'] = ('Isi peringkat 1 (terbaik) sampai 4 (terburuk). Setiap angka dipakai tepat satu kali per '
-                'kriteria untuk setiap artikel. Sel berwarna merah = angka dipakai lebih dari sekali.')
+    ws['A2'] = ('Isi peringkat 1 (terbaik) sampai 4 (terburuk). Setiap angka dipakai tepat satu kali '
+                + ('untuk setiap artikel (peringkat keseluruhan: keinformatifan dan koherensi). '
+                   if len(CRITERIA) == 1 else 'per kriteria untuk setiap artikel. ')
+                + 'Sel berwarna merah = angka dipakai lebih dari sekali.')
     ws.merge_cells('A2:G2')
     ws['A2'].alignment = Alignment(wrap_text=True)
     ws.row_dimensions[2].height = 30
@@ -118,7 +129,8 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
         c.font = Font(bold=True, color='FFFFFF')
         c.fill = PatternFill('solid', fgColor='4F6D7A')
         c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-    widths = [5, 10, 10, 90, 15, 15, 15]
+    last = 4 + len(CRITERIA)
+    widths = [5, 10, 10, 90] + [15] * len(CRITERIA)
     for j, w in enumerate(widths, 1):
         ws.column_dimensions[chr(64 + j)].width = w
     dv = DataValidation(type='list', formula1='"1,2,3,4"', allow_blank=True, showErrorMessage=True,
@@ -135,15 +147,15 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
             ws.cell(row=r, column=3, value=lab).alignment = Alignment(horizontal='center')
             t = ws.cell(row=r, column=4, value=summaries[aid][key[aid][lab]])
             t.alignment = Alignment(wrap_text=True, vertical='top')
-            for j in range(5, 8):
+            for j in range(5, last + 1):
                 c = ws.cell(row=r, column=j)
                 c.alignment = Alignment(horizontal='center', vertical='center')
                 dv.add(c)
             if n % 2 == 0:
-                for j in range(1, 8):
+                for j in range(1, last + 1):
                     ws.cell(row=r, column=j).fill = band
             r += 1
-        for j in range(5, 8):  # duplicate warning within this article's four rows
+        for j in range(5, last + 1):  # duplicate warning within this article's four rows
             col = chr(64 + j)
             rng = f'{col}{first}:{col}{r - 1}'
             ws.conditional_formatting.add(rng, FormulaRule(
@@ -153,9 +165,9 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
     # progress sheet
     ps = wb.create_sheet('Kemajuan')
     ps['A1'] = 'Sel peringkat terisi'
-    ps['B1'] = f'=COUNTA(Penilaian!E5:G{r - 1})'
+    ps['B1'] = f'=COUNTA(Penilaian!E5:{chr(64 + last)}{r - 1})'
     ps['A2'] = 'Total sel peringkat'
-    ps['B2'] = (r - 5) * 3
+    ps['B2'] = (r - 5) * len(CRITERIA)
     ps['A3'] = 'Persentase selesai'
     ps['B3'] = '=B1/B2'
     ps['B3'].number_format = '0%'
@@ -164,6 +176,8 @@ def form(articles, summaries, key, lang: str, out_xlsx: str) -> None:
 
 
 def build(args) -> None:
+    global CRITERIA
+    CRITERIA = CRITERIA_SETS[args.criteria]
     articles, summaries, key = load(args.dir)
     booklet(articles, summaries, key, args.lang, os.path.join(args.dir, 'buku_bacaan.html'))
     form(articles, summaries, key, args.lang, os.path.join(args.dir, 'formulir_penilaian.xlsx'))
@@ -178,11 +192,14 @@ def collect(args) -> None:
     for path in files:
         ws = load_workbook(path, data_only=True)['Penilaian']
         annot = str(ws['B1'].value or os.path.splitext(os.path.basename(path))[0]).strip()
+        names = {lab: crit for cs in CRITERIA_SETS.values() for crit, lab in cs}
+        cols = [(j, names[ws.cell(row=4, column=j).value]) for j in range(5, ws.max_column + 1)
+                if ws.cell(row=4, column=j).value in names]
         for r in range(5, ws.max_row + 1):
             aid, lab = ws.cell(row=r, column=2).value, ws.cell(row=r, column=3).value
             if not aid:
                 continue
-            for j, (crit, _) in enumerate(CRITERIA, 5):
+            for j, crit in cols:
                 v = ws.cell(row=r, column=j).value
                 if v not in (None, ''):
                     rows.append({'annotator': annot, 'article_id': aid, 'criterion': crit, 'label': lab,
@@ -207,6 +224,9 @@ def main() -> None:
     b = sub.add_parser('build')
     b.add_argument('--dir', required=True, help='folder with articles.json, summaries.json, key.csv')
     b.add_argument('--lang', required=True)
+    b.add_argument('--criteria', choices=sorted(CRITERIA_SETS), default='three',
+                   help="'three': separate ranks for informativeness, coherence, conciseness; "
+                        "'overall': one rank per article weighing informativeness and coherence")
     c = sub.add_parser('collect')
     c.add_argument('--forms', required=True, help='glob of filled .xlsx forms')
     c.add_argument('--out', required=True)
