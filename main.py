@@ -26,6 +26,8 @@ from tqdm import tqdm
 # methods that need them, so classic methods also run on CPU-only machines.
 
 ALL_METHODS = ['texttiling', 'c99', 'cvs', 'topictiling', 'bayesseg', 'bayesseg_md', 'beamseg', 'bert', 'bertopic']
+# Conference-paper implementations of BayesSeg / BeamSeg (faulty segment_k), kept only to reproduce the old numbers.
+LEGACY_METHODS = ['bayesseg_legacy', 'beamseg_legacy']
 DEFAULT_BERT_MODEL = 'LazarusNLP/congen-indobert-base'
 DEFAULT_EMBED_MODEL = 'Qwen/Qwen3-Embedding-0.6B'
 
@@ -81,6 +83,10 @@ def evaluate_on_docs(
             return BayesSegMD(penalty_lambda=penalty_lambda).segment(d.sentences)
         if method == 'beamseg':
             return BeamSeg(beam_size=8).segment_k(d.sentences, k_segments=k_segments)
+        if method == 'bayesseg_legacy':
+            return BayesSeg().segment_k_legacy(d.sentences, k_segments=k_segments)
+        if method == 'beamseg_legacy':
+            return BeamSeg(beam_size=8).segment_k_legacy(d.sentences, k_segments=k_segments)
         if method == 'bert':
             assert bert_model is not None
             return bert_model.segment(d.sentences, k_segments=k_segments, window=window)
@@ -196,7 +202,7 @@ def main():
     parser.add_argument('--lda-topics', type=int, default=50)
     parser.add_argument('--lda-passes', type=int, default=5)
     parser.add_argument('--window', type=int, default=3, help='Sliding window size (sentences)')
-    parser.add_argument('--method', type=str, default='all', choices=['all'] + ALL_METHODS + ['llm'],
+    parser.add_argument('--method', type=str, default='all', choices=['all'] + ALL_METHODS + LEGACY_METHODS + ['llm'],
                         help="'all' runs every non-LLM method; 'llm' (paid API calls) must be asked for")
     parser.add_argument('--penalty', type=float, default=8.0, help='MDL penalty (BayesSeg-MD)')
     parser.add_argument('--alpha', type=float, default=1.0, help='coherence exponent')
